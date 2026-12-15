@@ -3,6 +3,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 set "ROOT=%CD%"
 set "WORK=%TEMP%\Ayu729"
+if defined GITHUB_WORKSPACE set "WORK=%~d0\Ayu729"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (echo Missing Visual Studio Installer & exit /b 2)
 for /f "delims=" %%i in ('"%VSWHERE%" -latest -products * -property installationPath') do set "VSROOT=%%i"
@@ -41,6 +42,9 @@ git -C tdesktop submodule update --init --recursive --depth 1 --jobs 4 || exit /
 set "GYP_MSVS_OVERRIDE_PATH=%VSROOT%"
 set "GYP_MSVS_VERSION=2022"
 set "PYTHONUNBUFFERED=1"
+rem MSYS2 ships diffutils in UCRT64. Use the same tool directory for every package.
+rem Pin NASM per the upstream Windows notes for libvpx 1.14.1.
+python -c "from pathlib import Path; p=Path('tdesktop/Telegram/build/prepare/prepare.py'); s=p.read_text(encoding='utf-8'); assert s.count('mingw-w64-x86_64-')==5 and s.count('mingw64')==1; s=s.replace('mingw64','ucrt64').replace('mingw-w64-x86_64-','mingw-w64-ucrt-x86_64-'); k='mingw-w64-ucrt-x86_64-pkgconf'; s=s.replace(k,k+chr(10)+'    pacman -U --noconfirm https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-nasm-3.01-1-any.pkg.tar.zst'); p.write_bytes(s.encode('utf-8'))" || exit /b 7
 call tdesktop\Telegram\build\prepare\win.bat skip-release silent
 if errorlevel 1 exit /b 7
 cd /d "%WORK%\tdesktop\Telegram" || exit /b 8
