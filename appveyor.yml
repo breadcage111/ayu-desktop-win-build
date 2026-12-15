@@ -1,0 +1,14 @@
+version: 7.2.9.{build}
+image: Visual Studio 2026
+clone_depth: 1
+branches:
+  only:
+    - main
+skip_tags: true
+build_script:
+  - cmd: call build.cmd
+test: off
+deploy: off
+artifacts:
+  - path: AyuGram-x64.zip
+    name: AyuGram-x64

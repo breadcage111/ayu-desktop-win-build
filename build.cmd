@@ -1,0 +1,60 @@
+@echo off
+setlocal EnableExtensions
+cd /d "%~dp0"
+set "ROOT=%CD%"
+set "WORK=%TEMP%\Ayu729"
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" (echo Missing Visual Studio Installer & exit /b 2)
+for /f "delims=" %%i in ('"%VSWHERE%" -latest -products * -property installationPath') do set "VSROOT=%%i"
+if not defined VSROOT (echo No Visual Studio installation & exit /b 2)
+echo Checking Visual Studio toolsets and available disk space
+dir /b "%VSROOT%\VC\Tools\MSVC"
+powershell -NoProfile -Command "Get-PSDrive -PSProvider FileSystem | Select-Object Name,Free"
+call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" 10.0.26100.0 -vcvars_ver=14.44
+if errorlevel 1 exit /b 2
+if not "%VCToolsVersion:~0,5%"=="14.44" (echo Missing MSVC 14.44 & exit /b 2)
+if not exist "%VCToolsInstallDir%atlmfc\include\atlbase.h" (echo Missing ATL 14.44 & exit /b 2)
+if not exist "%VCToolsInstallDir%atlmfc\include\afxwin.h" (echo Missing MFC 14.44 & exit /b 2)
+if not exist "%WindowsSdkDir%Include\10.0.26100.0\um\Windows.h" (echo Missing Windows SDK 26100 & exit /b 2)
+if exist C:\Python310-x64\python.exe set "PATH=C:\Python310-x64;C:\Python310-x64\Scripts;%PATH%"
+python --version || exit /b 2
+cmake --version || exit /b 2
+ninja --version || exit /b 2
+git --version || exit /b 2
+if not exist "%WORK%" mkdir "%WORK%" || exit /b 3
+cd /d "%WORK%" || exit /b 3
+set "GIT_TERMINAL_PROMPT=0"
+set "GIT_AUTHOR_NAME=Local Build"
+set "GIT_COMMITTER_NAME=Local Build"
+set "GIT_AUTHOR_EMAIL=build@example.invalid"
+set "GIT_COMMITTER_EMAIL=build@example.invalid"
+set "GIT_CONFIG_COUNT=2"
+set "GIT_CONFIG_KEY_0=core.autocrlf"
+set "GIT_CONFIG_VALUE_0=false"
+set "GIT_CONFIG_KEY_1=core.longpaths"
+set "GIT_CONFIG_VALUE_1=true"
+git clone --branch v7.2.9 --single-branch --depth 1 https://github.com/AyuGram/AyuGramDesktop.git tdesktop || exit /b 4
+git -C tdesktop rev-parse HEAD
+git -C tdesktop apply --check "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
+git -C tdesktop apply "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
+git -C tdesktop submodule update --init --recursive --depth 1 --jobs 4 || exit /b 6
+set "GYP_MSVS_OVERRIDE_PATH=%VSROOT%"
+set "GYP_MSVS_VERSION=2022"
+set "PYTHONUNBUFFERED=1"
+call tdesktop\Telegram\build\prepare\win.bat skip-release silent
+if errorlevel 1 exit /b 7
+cd /d "%WORK%\tdesktop\Telegram" || exit /b 8
+call configure.bat -G "Ninja Multi-Config" -D TDESKTOP_API_TEST=ON -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=
+if errorlevel 1 exit /b 8
+cmake --build ..\out --config Debug --target Telegram --parallel 2 || exit /b 9
+set "EXE=..\out\Debug\AyuGram.exe"
+if not exist "%EXE%" set "EXE=..\out\Debug\Telegram.exe"
+if not exist "%EXE%" (echo Executable missing & exit /b 10)
+mkdir "%WORK%\bundle" || exit /b 10
+copy /y "%EXE%" "%WORK%\bundle\AyuGram.exe" || exit /b 10
+copy /y "%ROOT%\AyuGram-7.2.9-300.patch" "%WORK%\bundle\" || exit /b 10
+copy /y "%ROOT%\build.cmd" "%WORK%\bundle\" || exit /b 10
+copy /y "%ROOT%\README.md" "%WORK%\bundle\" || exit /b 10
+copy /y "..\LICENSE" "%WORK%\bundle\" || exit /b 10
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Get-FileHash -Algorithm SHA256 $env:WORK\bundle\AyuGram.exe; Compress-Archive -Path $env:WORK\bundle\* -DestinationPath $env:ROOT\AyuGram-x64.zip -Force"
+exit /b %errorlevel%

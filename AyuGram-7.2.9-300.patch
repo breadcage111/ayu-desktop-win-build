@@ -1,0 +1,171 @@
+--- a/Telegram/SourceFiles/main/main_domain.h
++++ b/Telegram/SourceFiles/main/main_domain.h
+@@ -31,8 +31,8 @@
+ 		std::unique_ptr<Account> account;
+ 	};
+ 
+-	static constexpr auto kMaxAccounts = 100;
+-	static constexpr auto kPremiumMaxAccounts = 200;
++	static constexpr auto kMaxAccounts = 300;
++	static constexpr auto kPremiumMaxAccounts = 300;
+ 
+ 	explicit Domain(const QString &dataName);
+ 	~Domain();
+--- a/Telegram/SourceFiles/core/shortcuts.h
++++ b/Telegram/SourceFiles/core/shortcuts.h
+@@ -49,6 +49,8 @@
+ 	ShowAccount4,
+ 	ShowAccount5,
+ 	ShowAccount6,
++	NextLocalAccount,
++	AddLocalAccount,
+ 
+ 	ShowAllChats,
+ 	ShowFolder1,
+--- a/Telegram/SourceFiles/core/shortcuts.cpp
++++ b/Telegram/SourceFiles/core/shortcuts.cpp
+@@ -106,6 +106,8 @@
+ 	{ u"next_folder"_q                   , Command::FolderNext },
+ 	{ u"all_chats"_q                     , Command::ShowAllChats },
+ 
++	{ u"nextlocalaccount"_q              , Command::NextLocalAccount },
++	{ u"addlocalaccount"_q               , Command::AddLocalAccount },
+ 	{ u"account1"_q                      , Command::ShowAccount1 },
+ 	{ u"account2"_q                      , Command::ShowAccount2 },
+ 	{ u"account3"_q                      , Command::ShowAccount3 },
+@@ -507,6 +509,8 @@
+ 	set(u"f5"_q                      , Command::SupportReloadTemplates);
+ 	set(u"ctrl+delete"_q             , Command::SupportToggleMuted);
+ 	set(u"ctrl+insert"_q             , Command::SupportScrollToCurrent);
++	set(u"f6"_q                      , Command::NextLocalAccount);
++	set(u"f7"_q                      , Command::AddLocalAccount);
+ 	set(u"ctrl+shift+x"_q            , Command::SupportHistoryBack);
+ 	set(u"ctrl+shift+c"_q            , Command::SupportHistoryForward);
+ 
+--- a/Telegram/SourceFiles/window/window_session_controller.cpp
++++ b/Telegram/SourceFiles/window/window_session_controller.cpp
+@@ -101,7 +101,9 @@
+ #include "ui/ui_utility.h"
+ #include "mainwidget.h"
+ #include "main/main_app_config.h"
++#include "main/main_account.h"
+ #include "main/main_domain.h"
++#include "mtproto/mtproto_config.h"
+ #include "main/main_session.h"
+ #include "main/main_session_settings.h"
+ #include "lang/lang_keys.h"
+@@ -1988,6 +1990,32 @@
+ 		using C = Command;
+ 
+ 		const auto app = &Core::App();
++		request->check(C::AddLocalAccount) && request->handle([=] {
++			app->setActivePrimaryWindow(&window());
++			app->domain().addActivated(MTP::Environment{});
++			return true;
++		});
++		request->check(C::NextLocalAccount) && request->handle([=] {
++			const auto list = app->domain().orderedAccounts();
++			const auto i = ranges::find(list, &session().account());
++			if (i == list.end()) {
++				return false;
++			}
++			const auto index = i - list.begin();
++			for (auto j = 1; j < int(list.size()); ++j) {
++				const auto target = list[(index + j) % list.size()];
++				if (!target->sessionExists()) {
++					continue;
++				}
++				if (const auto other = app->separateWindowFor(target)) {
++					other->activate();
++				} else {
++					app->domain().maybeActivate(target);
++				}
++				return true;
++			}
++			return false;
++		});
+ 		const auto accountsCount = int(app->domain().accounts().size());
+ 		auto &&accounts = ranges::views::zip(
+ 			kShowAccount,
+--- a/Telegram/SourceFiles/window/main_window.cpp
++++ b/Telegram/SourceFiles/window/main_window.cpp
+@@ -896,7 +896,7 @@
+ 		return;
+ 	}
+ 
+-	const auto suffix = nativeTitleSuffix();
++	auto suffix = nativeTitleSuffix();
+ 	const auto settings = Core::App().settings().windowTitleContent();
+ 	const auto locked = Core::App().passcodeLocked();
+ 	const auto counter = settings.hideTotalUnread
+@@ -904,6 +904,13 @@
+ 		: Core::App().unreadBadge();
+ 	const auto added = (counter > 0) ? u" (%1)"_q.arg(counter) : QString();
+ 	const auto session = locked ? nullptr : _controller->sessionController();
++	if (session) {
++		const auto list = Core::App().domain().orderedAccounts();
++		const auto i = ranges::find(list, &session->session().account());
++		if (i != list.end()) {
++			suffix += u" [Ayu:%1]"_q.arg(int(i - list.begin()) + 1);
++		}
++	}
+ 	const auto user = (session
+ 		&& !settings.hideAccountName
+ 		&& Core::App().domain().accountsAuthedCount() > 1)
+--- a/Telegram/SourceFiles/window/window_main_menu.cpp
++++ b/Telegram/SourceFiles/window/window_main_menu.cpp
+@@ -94,6 +94,7 @@
+ namespace {
+ 
+ constexpr auto kPlayStatusLimit = 12;
++int LastAccountScrollTop = 0;
+ 
+ [[nodiscard]] bool CanCheckSpecialEvent() {
+ 	static const auto result = [] {
+@@ -484,7 +485,11 @@
+ 	setupSwipe();
+ }
+ 
+-MainMenu::~MainMenu() = default;
++MainMenu::~MainMenu() {
++	if (_showFinished.current() && _accounts->toggled() && _scroll->scrollTopMax() > 0) {
++		LastAccountScrollTop = _scroll->scrollTop();
++	}
++}
+ 
+ void MainMenu::moveBadge() {
+ 	const auto badgeWidth = _badge->widget()
+@@ -679,6 +684,9 @@
+ }
+ 
+ void MainMenu::showFinished() {
++	if (_accounts->toggled() && LastAccountScrollTop > 0) {
++		_scroll->scrollToY(std::min(LastAccountScrollTop, _scroll->scrollTopMax()));
++	}
+ 	_showFinished = true;
+ 
+ 	_controller->checkHighlightControl(
+@@ -1031,7 +1039,12 @@
+ 		_nameVersion = user->nameVersion();
+ 		_name.setText(
+ 			st::semiboldTextStyle,
+-			user->name(),
++			[&] {
++				const auto list = Core::App().domain().orderedAccounts();
++				const auto i = ranges::find(list, &_controller->session().account());
++				return (i == list.end()) ? user->name()
++					: u"#%1  "_q.arg(int(i - list.begin()) + 1) + user->name();
++			}(),
+ 			Ui::NameTextOptions());
+ 		moveBadge();
+ 	}
+--- a/Telegram/SourceFiles/core/launcher.cpp
++++ b/Telegram/SourceFiles/core/launcher.cpp
+@@ -460,6 +460,7 @@
+ 
+ 	ComputeDebugMode();
+ 	ComputeExternalUpdater();
++	SetUpdaterDisabledAtStartup();
+ 	ComputeInstallBetaVersions();
+ 	ComputeInstallationTag();
+ }
