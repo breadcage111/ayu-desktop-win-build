@@ -12,9 +12,11 @@ concurrency:
 jobs:
   windows:
     if: github.event.repository.private == false
-    runs-on: windows-2025-vs2026
+    runs-on: windows-2022
     timeout-minutes: 350
     steps:
+      - name: Keep source and patch line endings identical
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -32,3 +34,4 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+
