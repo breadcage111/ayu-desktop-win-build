@@ -54,7 +54,7 @@
  #include "main/main_session.h"
  #include "main/main_session_settings.h"
  #include "lang/lang_keys.h"
-@@ -1988,6 +1990,32 @@
+@@ -1988,6 +1990,34 @@
  		using C = Command;
  
  		const auto app = &Core::App();
@@ -65,7 +65,9 @@
 +		});
 +		request->check(C::NextLocalAccount) && request->handle([=] {
 +			const auto list = app->domain().orderedAccounts();
-+			const auto i = ranges::find(list, &session().account());
++			const auto i = ranges::find(list, &session().account(), [](const auto &entry) {
++				return entry.get();
++			});
 +			if (i == list.end()) {
 +				return false;
 +			}
@@ -98,13 +100,15 @@
  	const auto settings = Core::App().settings().windowTitleContent();
  	const auto locked = Core::App().passcodeLocked();
  	const auto counter = settings.hideTotalUnread
-@@ -904,6 +904,13 @@
+@@ -904,6 +904,15 @@
  		: Core::App().unreadBadge();
  	const auto added = (counter > 0) ? u" (%1)"_q.arg(counter) : QString();
  	const auto session = locked ? nullptr : _controller->sessionController();
 +	if (session) {
 +		const auto list = Core::App().domain().orderedAccounts();
-+		const auto i = ranges::find(list, &session->session().account());
++		const auto i = ranges::find(list, &session->session().account(), [](const auto &entry) {
++			return entry.get();
++		});
 +		if (i != list.end()) {
 +			suffix += u" [Ayu:%1]"_q.arg(int(i - list.begin()) + 1);
 +		}
@@ -145,14 +149,16 @@
  	_showFinished = true;
  
  	_controller->checkHighlightControl(
-@@ -1031,7 +1039,12 @@
+@@ -1031,7 +1039,14 @@
  		_nameVersion = user->nameVersion();
  		_name.setText(
  			st::semiboldTextStyle,
 -			user->name(),
 +			[&] {
 +				const auto list = Core::App().domain().orderedAccounts();
-+				const auto i = ranges::find(list, &_controller->session().account());
++				const auto i = ranges::find(list, &_controller->session().account(), [](const auto &entry) {
++					return entry.get();
++				});
 +				return (i == list.end()) ? user->name()
 +					: u"#%1  "_q.arg(int(i - list.begin()) + 1) + user->name();
 +			}(),
