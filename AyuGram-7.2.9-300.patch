@@ -273,6 +273,37 @@ index b872c5d..72c69b8 100644
 +#endif
  	if (cTestAgent()) {
  		InstallTestAgentCrashHandling();
+diff --git a/Telegram/SourceFiles/storage/storage_account.cpp b/Telegram/SourceFiles/storage/storage_account.cpp
+index 4a6b4ac..92e20f9 100644
+--- a/Telegram/SourceFiles/storage/storage_account.cpp
++++ b/Telegram/SourceFiles/storage/storage_account.cpp
+@@ -3512,4 +3512,10 @@ void Account::enforceModernStorageIdBots() {
+ Webview::StorageId Account::resolveStorageIdBots() {
+ 	if (!_webviewStorageIdBots) {
++#ifdef Q_OS_WIN
++		// WebView2 uses the directory, not the token. Never assign the
++		// installation-wide legacy bot directory to a new or restored slot.
++		enforceModernStorageIdBots();
++		_webviewStorageIdBots.path = _databasePath + u"wvbots"_q;
++#else
+ 		auto &token = _webviewStorageIdBots.token;
+ 		const auto legacy = Webview::LegacyStorageIdToken();
+@@ -3534,4 +3540,5 @@ Webview::StorageId Account::resolveStorageIdBots() {
+ 			? (BaseGlobalPath() + u"webview"_q)
+ 			: (_databasePath + u"wvbots"_q);
++#endif
+ 	}
+ 	return _webviewStorageIdBots;
+diff --git a/Telegram/SourceFiles/ui/chat/attach/attach_bot_webview.cpp b/Telegram/SourceFiles/ui/chat/attach/attach_bot_webview.cpp
+index 3fb13f5..1ba4b07 100644
+--- a/Telegram/SourceFiles/ui/chat/attach/attach_bot_webview.cpp
++++ b/Telegram/SourceFiles/ui/chat/attach/attach_bot_webview.cpp
+@@ -2191,4 +2191,5 @@ bool Panel::createWebview(const Webview::ThemeParams &params) {
+ 			.opaqueBg = params.bodyBg,
+ 			.storageId = _storageId,
++			.requireSeparateStorage = true,
+ 			.allowThirdPartyCookies = _externalShell,
+ 			.mode = _externalShell
 diff --git a/Telegram/SourceFiles/window/main_window.cpp b/Telegram/SourceFiles/window/main_window.cpp
 index 999c2b7..7e0a5b7 100644
 --- a/Telegram/SourceFiles/window/main_window.cpp
@@ -298,6 +329,32 @@ index 999c2b7..7e0a5b7 100644
 +	}
  	const auto user = (session
  		&& !settings.hideAccountName
+diff --git a/Telegram/SourceFiles/window/window_controller.cpp b/Telegram/SourceFiles/window/window_controller.cpp
+index 1ada67c..688215f 100644
+--- a/Telegram/SourceFiles/window/window_controller.cpp
++++ b/Telegram/SourceFiles/window/window_controller.cpp
+@@ -12,4 +12,5 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "core/click_handler_types.h"
+ #include "export/export_manager.h"
++#include "inline_bots/bot_attach_web_view.h"
+ #include "ui/platform/ui_platform_window.h"
+ #include "platform/platform_window_title.h"
+@@ -154,4 +155,15 @@ void Controller::showAccount(
+ 	const auto prevAccount = _id.account;
+ 	const auto prevSession = maybeSession();
++#ifdef Q_OS_WIN
++	if (prevSession && prevAccount != account && isPrimary()) {
++		// Account switches can originate in a webview callback. Wait until
++		// the old controller has detached and leave other open windows alone.
++		crl::on_main(prevSession, [=] {
++			if (prevSession->windows().empty()) {
++				prevSession->attachWebView().closeAll();
++			}
++		});
++	}
++#endif
+ 	const auto prevSessionUniqueId = prevSession
+ 		? prevSession->uniqueId()
 diff --git a/Telegram/SourceFiles/window/window_main_menu.cpp b/Telegram/SourceFiles/window/window_main_menu.cpp
 index 642947a..259ecb0 100644
 --- a/Telegram/SourceFiles/window/window_main_menu.cpp

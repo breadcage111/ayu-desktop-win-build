@@ -1,0 +1,57 @@
+diff --git a/webview/platform/win/webview_win.cpp b/webview/platform/win/webview_win.cpp
+index a6f69fa..a9653f1 100644
+--- a/webview/platform/win/webview_win.cpp
++++ b/webview/platform/win/webview_win.cpp
+@@ -67,4 +67,10 @@ std::unique_ptr<Interface> CreateInstance(Config config) {
+ 	if (SystemTooOld()) {
+ 		return nullptr;
++	} else if (config.requireSeparateStorage) {
++		// EdgeHTML does not honor per-account WebView2 data directories.
++		if (config.userDataPath.empty() || config.userDataToken.empty()) {
++			return nullptr;
++		}
++		return EdgeChromium::CreateInstance(std::move(config));
+ 	} else if (config.mode == WindowMode::Hidden) {
+ 		return EdgeChromium::CreateInstance(std::move(config));
+diff --git a/webview/platform/win/webview_windows_edge_chromium.cpp b/webview/platform/win/webview_windows_edge_chromium.cpp
+index dc0fc28..e730a47 100644
+--- a/webview/platform/win/webview_windows_edge_chromium.cpp
++++ b/webview/platform/win/webview_windows_edge_chromium.cpp
+@@ -1026,4 +1026,7 @@ void Instance::start(Config &&config) {
+ 		crl::guard(this, ready));
+ 	const auto wpath = ToWide(config.userDataPath);
++	if (config.requireSeparateStorage && wpath.empty()) {
++		return;
++	}
+ 	const auto result = CreateCoreWebView2EnvironmentWithOptions(
+ 		nullptr,
+diff --git a/webview/webview_embed.cpp b/webview/webview_embed.cpp
+index d2d6d3d..5cac8f8 100644
+--- a/webview/webview_embed.cpp
++++ b/webview/webview_embed.cpp
+@@ -169,4 +169,5 @@ bool Window::createWebView(QWidget *parent, const WindowConfig &config) {
+ 		.userDataPath = userDataPath.toStdString(),
+ 		.userDataToken = config.storageId.token.toStdString(),
++		.requireSeparateStorage = config.requireSeparateStorage,
+ 		.debug = OptionWebviewDebugEnabled.value(),
+ 		.safe = config.safe,
+diff --git a/webview/webview_embed.h b/webview/webview_embed.h
+index 04633b6..229f167 100644
+--- a/webview/webview_embed.h
++++ b/webview/webview_embed.h
+@@ -42,4 +42,5 @@ struct WindowConfig {
+ 	QColor opaqueBg;
+ 	StorageId storageId;
++	bool requireSeparateStorage = false;
+ 	QString dataProtocolOverride;
+ 	QString dataRequestRedirectHost;
+diff --git a/webview/webview_interface.h b/webview/webview_interface.h
+index 4dc3aa8..c34441e 100644
+--- a/webview/webview_interface.h
++++ b/webview/webview_interface.h
+@@ -173,4 +173,5 @@ struct Config {
+ 	std::string userDataPath;
+ 	std::string userDataToken;
++	bool requireSeparateStorage = false;
+ 	bool debug = false;
+ 	bool safe = false;

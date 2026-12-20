@@ -10,4 +10,6 @@ This Release build caches account positions until the list or order changes. An 
 
 This Windows build requires the user's own Telegram application credentials locally. It contains no working credentials or fallback test API. Before use, create `ayu-local-api.bin` next to the executable from your own API ID (positive little-endian 32-bit integer) followed by the API hash (32 lowercase ASCII hex bytes), protected with Windows DPAPI for the current user without additional entropy. The client fails closed if this file is missing or invalid. Never upload that file or account data.
 
+On Windows, Mini Apps require WebView2 with the current account's own persistent browser directory. If WebView2 cannot open it, the Mini App cannot use the older shared browser. Existing account directories are preserved. When the primary window changes accounts and the previous session has no other open window, its Mini Apps close. Unsaved form input may be lost. Switching back reuses that account's cookies, cache and site storage. Browser characteristics such as the user agent are unchanged. This change does not clear on-disk data. The build script applies Webview-account-storage.patch to the pinned lib_webview submodule.
+
 The build is unsigned. Keep a local backup before upgrading. No profile data is included in the repository or artifact.

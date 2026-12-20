@@ -42,6 +42,8 @@ if /i not "%SOURCE_REV%"=="d4b7546e77f93ac4c9bb53a3fcf7e9ffbbecf1b5" exit /b 4
 git -C tdesktop apply --check "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
 git -C tdesktop apply "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
 git -C tdesktop submodule update --init --recursive --depth 1 --jobs 4 || exit /b 6
+git -C tdesktop/Telegram/lib_webview apply --check "%ROOT%\Webview-account-storage.patch" || exit /b 6
+git -C tdesktop/Telegram/lib_webview apply "%ROOT%\Webview-account-storage.patch" || exit /b 6
 set "GYP_MSVS_OVERRIDE_PATH=%VSROOT%"
 set "GYP_MSVS_VERSION=2022"
 set "PYTHONUNBUFFERED=1"
@@ -61,6 +63,7 @@ if not exist "%EXE%" (echo Executable missing & exit /b 10)
 mkdir "%WORK%\bundle" || exit /b 10
 copy /y "%EXE%" "%WORK%\bundle\AyuGram.exe" || exit /b 10
 copy /y "%ROOT%\AyuGram-7.2.9-300.patch" "%WORK%\bundle\" || exit /b 10
+copy /y "%ROOT%\Webview-account-storage.patch" "%WORK%\bundle\" || exit /b 10
 copy /y "%ROOT%\build.cmd" "%WORK%\bundle\" || exit /b 10
 copy /y "%ROOT%\README.md" "%WORK%\bundle\" || exit /b 10
 copy /y "..\LICENSE" "%WORK%\bundle\" || exit /b 10
