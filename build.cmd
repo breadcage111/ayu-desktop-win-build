@@ -35,24 +35,25 @@ set "GIT_CONFIG_VALUE_0=false"
 set "GIT_CONFIG_KEY_1=core.longpaths"
 set "GIT_CONFIG_VALUE_1=true"
 git clone --branch v7.2.9 --single-branch --depth 1 https://github.com/AyuGram/AyuGramDesktop.git tdesktop || exit /b 4
-git -C tdesktop rev-parse HEAD
+git -C tdesktop rev-parse HEAD | findstr /x d4b7546e77f93ac4c9bb53a3fcf7e9ffbbecf1b5 || exit /b 4
 git -C tdesktop apply --check "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
 git -C tdesktop apply "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
 git -C tdesktop submodule update --init --recursive --depth 1 --jobs 4 || exit /b 6
 set "GYP_MSVS_OVERRIDE_PATH=%VSROOT%"
 set "GYP_MSVS_VERSION=2022"
 set "PYTHONUNBUFFERED=1"
+rem Qt and the desktop client are compiled in Release mode.
 rem MSYS2 ships diffutils in UCRT64. Use the same tool directory for every package.
 rem Pin NASM per the upstream Windows notes for libvpx 1.14.1.
 python -c "from pathlib import Path; p=Path('tdesktop/Telegram/build/prepare/prepare.py'); s=p.read_text(encoding='utf-8'); assert s.count('mingw-w64-x86_64-')==5 and s.count('mingw64')==1; s=s.replace('mingw64','ucrt64').replace('mingw-w64-x86_64-','mingw-w64-ucrt-x86_64-'); k='mingw-w64-ucrt-x86_64-pkgconf'; s=s.replace(k,k+chr(10)+'    pacman -U --noconfirm https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-nasm-3.01-1-any.pkg.tar.zst'); p.write_bytes(s.encode('utf-8'))" || exit /b 7
-call tdesktop\Telegram\build\prepare\win.bat skip-release silent
+call tdesktop\Telegram\build\prepare\win.bat silent
 if errorlevel 1 exit /b 7
 cd /d "%WORK%\tdesktop\Telegram" || exit /b 8
-call configure.bat -G "Ninja Multi-Config" -D TDESKTOP_API_TEST=ON -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=
+call configure.bat -G "Ninja Multi-Config" -D AYU_LOCAL_API=ON -D DESKTOP_APP_ENABLE_LTO=OFF -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D CMAKE_CONFIGURATION_TYPES=Release -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=
 if errorlevel 1 exit /b 8
-cmake --build ..\out --config Debug --target Telegram --parallel 2 || exit /b 9
-set "EXE=..\out\Debug\AyuGram.exe"
-if not exist "%EXE%" set "EXE=..\out\Debug\Telegram.exe"
+cmake --build ..\out --config Release --target Telegram --parallel 2 || exit /b 9
+set "EXE=..\out\Release\AyuGram.exe"
+if not exist "%EXE%" set "EXE=..\out\Release\Telegram.exe"
 if not exist "%EXE%" (echo Executable missing & exit /b 10)
 mkdir "%WORK%\bundle" || exit /b 10
 copy /y "%EXE%" "%WORK%\bundle\AyuGram.exe" || exit /b 10

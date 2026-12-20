@@ -1,7 +1,183 @@
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+index a957cfd..10ef4c9 100644
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -2611,4 +2611,5 @@ target_include_directories(Telegram PRIVATE ${src_loc})
+ target_compile_definitions(Telegram
+ PRIVATE
++    $<$<BOOL:${AYU_LOCAL_API}>:AYU_LOCAL_API>
+     TDESKTOP_API_ID=${TDESKTOP_API_ID}
+     TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
+diff --git a/Telegram/SourceFiles/config.h b/Telegram/SourceFiles/config.h
+index 7a2fda9..b86a58c 100644
+--- a/Telegram/SourceFiles/config.h
++++ b/Telegram/SourceFiles/config.h
+@@ -59,5 +59,11 @@ w/CVnbwQOw0g5GBwwFV3r0uTTvy44xx8XXxk+Qknu4eBCsmrAFNnAgMBAAE=\n\
+ ";
+ 
+-#if defined TDESKTOP_API_ID && defined TDESKTOP_API_HASH
++#if defined Q_OS_WIN && defined AYU_LOCAL_API
++
++inline int ApiId = 0;
++inline char LocalApiHash[33] = {};
++inline const char *const ApiHash = LocalApiHash;
++
++#elif defined TDESKTOP_API_ID && defined TDESKTOP_API_HASH
+ 
+ constexpr auto ApiId = TDESKTOP_API_ID;
+diff --git a/Telegram/SourceFiles/core/application.cpp b/Telegram/SourceFiles/core/application.cpp
+index 6178f5d..fa1d420 100644
+--- a/Telegram/SourceFiles/core/application.cpp
++++ b/Telegram/SourceFiles/core/application.cpp
+@@ -7,4 +7,5 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "core/application.h"
++#include <QtCore/QFile>
+ 
+ #include "data/data_abstract_structure.h"
+@@ -362,9 +363,10 @@ void Application::run() {
+ 	}
+ 
++	const auto lightMode = QFile::exists(cExeDir() + u"ayu-light-mode.flag"_q);
+ 	rpl::combine(
+ 		_batterySaving->value(),
+ 		settings().ignoreBatterySavingValue()
+ 	) | rpl::on_next([=](bool saving, bool ignore) {
+-		PowerSaving::SetForceAll(saving && !ignore);
++		PowerSaving::SetForceAll(lightMode || (saving && !ignore));
+ 	}, _lifetime);
+ 
+diff --git a/Telegram/SourceFiles/core/launcher.cpp b/Telegram/SourceFiles/core/launcher.cpp
+index adfcd1e..801f908 100644
+--- a/Telegram/SourceFiles/core/launcher.cpp
++++ b/Telegram/SourceFiles/core/launcher.cpp
+@@ -461,4 +461,5 @@ void Launcher::workingFolderReady() {
+ 	ComputeDebugMode();
+ 	ComputeExternalUpdater();
++	SetUpdaterDisabledAtStartup();
+ 	ComputeInstallBetaVersions();
+ 	ComputeInstallationTag();
+diff --git a/Telegram/SourceFiles/core/shortcuts.cpp b/Telegram/SourceFiles/core/shortcuts.cpp
+index d6e22ba..6e90b7d 100644
+--- a/Telegram/SourceFiles/core/shortcuts.cpp
++++ b/Telegram/SourceFiles/core/shortcuts.cpp
+@@ -107,4 +107,6 @@ const auto CommandByName = base::flat_map<QString, Command>{
+ 	{ u"all_chats"_q                     , Command::ShowAllChats },
+ 
++	{ u"nextlocalaccount"_q              , Command::NextLocalAccount },
++	{ u"addlocalaccount"_q               , Command::AddLocalAccount },
+ 	{ u"account1"_q                      , Command::ShowAccount1 },
+ 	{ u"account2"_q                      , Command::ShowAccount2 },
+@@ -508,4 +510,6 @@ void Manager::fillDefaults() {
+ 	set(u"ctrl+delete"_q             , Command::SupportToggleMuted);
+ 	set(u"ctrl+insert"_q             , Command::SupportScrollToCurrent);
++	set(u"f6"_q                      , Command::NextLocalAccount);
++	set(u"f7"_q                      , Command::AddLocalAccount);
+ 	set(u"ctrl+shift+x"_q            , Command::SupportHistoryBack);
+ 	set(u"ctrl+shift+c"_q            , Command::SupportHistoryForward);
+diff --git a/Telegram/SourceFiles/core/shortcuts.h b/Telegram/SourceFiles/core/shortcuts.h
+index 1dce8e1..3359d82 100644
+--- a/Telegram/SourceFiles/core/shortcuts.h
++++ b/Telegram/SourceFiles/core/shortcuts.h
+@@ -50,4 +50,6 @@ enum class Command {
+ 	ShowAccount5,
+ 	ShowAccount6,
++	NextLocalAccount,
++	AddLocalAccount,
+ 
+ 	ShowAllChats,
+diff --git a/Telegram/SourceFiles/main/main_domain.cpp b/Telegram/SourceFiles/main/main_domain.cpp
+index 3421d0e..67f15db 100644
+--- a/Telegram/SourceFiles/main/main_domain.cpp
++++ b/Telegram/SourceFiles/main/main_domain.cpp
+@@ -7,4 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "main/main_domain.h"
++#include <algorithm>
++#include <unordered_map>
+ 
+ #include "core/application.h"
+@@ -147,20 +149,39 @@ const std::vector<Domain::AccountWithIndex> &Domain::accounts() const {
+ std::vector<not_null<Account*>> Domain::orderedAccounts() const {
+ 	const auto order = Core::App().settings().accountsOrder();
+-	auto accounts = ranges::views::all(
+-		_accounts
+-	) | ranges::views::transform([](const Domain::AccountWithIndex &a) {
+-		return not_null{ a.account.get() };
+-	}) | ranges::to_vector;
+-	ranges::stable_sort(accounts, [&](
+-			not_null<Account*> a,
+-			not_null<Account*> b) {
+-		const auto aIt = a->sessionExists()
+-			? ranges::find(order, a->session().uniqueId())
+-			: end(order);
+-		const auto bIt = b->sessionExists()
+-			? ranges::find(order, b->session().uniqueId())
+-			: end(order);
+-		return aIt < bIt;
+-	});
++	auto accounts = std::vector<not_null<Account*>>();
++	accounts.reserve(_accounts.size());
++	auto ids = std::vector<std::optional<uint64>>();
++	ids.reserve(_accounts.size());
++	for (const auto &entry : _accounts) {
++		const auto account = entry.account.get();
++		ids.push_back(account->sessionExists()
++			? std::optional<uint64>(account->session().uniqueId())
++			: std::nullopt);
++	}
++	if (order != _cachedOrder || ids != _cachedIds) {
++		auto ranks = std::unordered_map<uint64, int>();
++		ranks.reserve(order.size());
++		for (auto i = 0; i < int(order.size()); ++i) {
++			ranks.emplace(order[i], i);
++		}
++		auto positions = std::vector<int>(ids.size(), int(order.size()));
++		_cachedIndices.resize(ids.size());
++		for (auto i = 0; i < int(ids.size()); ++i) {
++			_cachedIndices[i] = i;
++			if (ids[i]) {
++				const auto it = ranks.find(*ids[i]);
++				if (it != ranks.end()) {
++					positions[i] = it->second;
++				}
++			}
++		}
++		std::stable_sort(_cachedIndices.begin(), _cachedIndices.end(),
++			[&](int a, int b) { return positions[a] < positions[b]; });
++		_cachedOrder = order;
++		_cachedIds = std::move(ids);
++	}
++	for (const auto i : _cachedIndices) {
++		accounts.push_back(not_null{ _accounts[i].account.get() });
++	}
+ 	return accounts;
+ }
+@@ -517,11 +538,6 @@ void Domain::scheduleWriteAccounts() {
+ 
+ int Domain::maxAccounts() const {
+-	const auto premiumCount = ranges::count_if(accounts(), [](
+-			const Main::Domain::AccountWithIndex &d) {
+-		return d.account->sessionExists()
+-			&& (d.account->session().premium()
+-				|| d.account->session().isTestMode());
+-	});
+-	return std::min(int(premiumCount) + kMaxAccounts, kPremiumMaxAccounts);
++	static_assert(kPremiumMaxAccounts == kMaxAccounts);
++	return kMaxAccounts;
+ }
+ 
+diff --git a/Telegram/SourceFiles/main/main_domain.h b/Telegram/SourceFiles/main/main_domain.h
+index 1a0a9ac..db3569b 100644
 --- a/Telegram/SourceFiles/main/main_domain.h
 +++ b/Telegram/SourceFiles/main/main_domain.h
-@@ -31,8 +31,8 @@
- 		std::unique_ptr<Account> account;
+@@ -10,4 +10,5 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/timer.h"
+ #include "base/weak_ptr.h"
++#include <optional>
+ 
+ namespace Storage {
+@@ -32,6 +33,6 @@ public:
  	};
  
 -	static constexpr auto kMaxAccounts = 100;
@@ -10,42 +186,166 @@
 +	static constexpr auto kPremiumMaxAccounts = 300;
  
  	explicit Domain(const QString &dataName);
- 	~Domain();
---- a/Telegram/SourceFiles/core/shortcuts.h
-+++ b/Telegram/SourceFiles/core/shortcuts.h
-@@ -49,6 +49,8 @@
- 	ShowAccount4,
- 	ShowAccount5,
- 	ShowAccount6,
-+	NextLocalAccount,
-+	AddLocalAccount,
+@@ -98,4 +99,8 @@ private:
  
- 	ShowAllChats,
- 	ShowFolder1,
---- a/Telegram/SourceFiles/core/shortcuts.cpp
-+++ b/Telegram/SourceFiles/core/shortcuts.cpp
-@@ -106,6 +106,8 @@
- 	{ u"next_folder"_q                   , Command::FolderNext },
- 	{ u"all_chats"_q                     , Command::ShowAllChats },
+ 	std::vector<AccountWithIndex> _accounts;
++	// Cache indices only. A replacement account must never reuse a stale pointer.
++	mutable std::vector<uint64> _cachedOrder;
++	mutable std::vector<std::optional<uint64>> _cachedIds;
++	mutable std::vector<int> _cachedIndices;
+ 	rpl::event_stream<> _accountsChanges;
+ 	rpl::variable<Account*> _active = nullptr;
+diff --git a/Telegram/SourceFiles/platform/win/launcher_win.cpp b/Telegram/SourceFiles/platform/win/launcher_win.cpp
+index b872c5d..72c69b8 100644
+--- a/Telegram/SourceFiles/platform/win/launcher_win.cpp
++++ b/Telegram/SourceFiles/platform/win/launcher_win.cpp
+@@ -10,6 +10,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "core/crash_reports.h"
+ #include "core/update_checker.h"
++#include "config.h"
++#include <QtCore/QFile>
  
-+	{ u"nextlocalaccount"_q              , Command::NextLocalAccount },
-+	{ u"addlocalaccount"_q               , Command::AddLocalAccount },
- 	{ u"account1"_q                      , Command::ShowAccount1 },
- 	{ u"account2"_q                      , Command::ShowAccount2 },
- 	{ u"account3"_q                      , Command::ShowAccount3 },
-@@ -507,6 +509,8 @@
- 	set(u"f5"_q                      , Command::SupportReloadTemplates);
- 	set(u"ctrl+delete"_q             , Command::SupportToggleMuted);
- 	set(u"ctrl+insert"_q             , Command::SupportScrollToCurrent);
-+	set(u"f6"_q                      , Command::NextLocalAccount);
-+	set(u"f7"_q                      , Command::AddLocalAccount);
- 	set(u"ctrl+shift+x"_q            , Command::SupportHistoryBack);
- 	set(u"ctrl+shift+c"_q            , Command::SupportHistoryForward);
+ #include <windows.h>
++#include <wincrypt.h>
++#include <dpapi.h>
++#pragma comment(lib, "Crypt32.lib")
+ #include <shellapi.h>
+ #include <VersionHelpers.h>
+@@ -21,4 +26,48 @@ namespace Platform {
+ namespace {
  
++#ifdef AYU_LOCAL_API
++bool LoadLocalApi() {
++	wchar_t path[32768] = {};
++	const auto length = GetModuleFileNameW(nullptr, path, 32768);
++	if (!length || length >= 32768) {
++		return false;
++	}
++	const auto exe = QString::fromWCharArray(path, int(length));
++	QFile file(exe.left(exe.lastIndexOf(u'\\') + 1) + u"ayu-local-api.bin"_q);
++	if (!file.open(QIODevice::ReadOnly) || file.size() > 4096) {
++		return false;
++	}
++	auto bytes = file.readAll();
++	DATA_BLOB input = { DWORD(bytes.size()), reinterpret_cast<BYTE*>(bytes.data()) };
++	DATA_BLOB output = {};
++	if (!CryptUnprotectData(&input, nullptr, nullptr, nullptr,
++			nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output)) {
++		return false;
++	}
++	const auto guard = gsl::finally([&] {
++		SecureZeroMemory(output.pbData, output.cbData);
++		LocalFree(output.pbData);
++	});
++	// A little-endian positive int32 followed by 32 ASCII hex characters.
++	if (output.cbData != 36) {
++		return false;
++	}
++	int id = 0;
++	memcpy(&id, output.pbData, 4);
++	if (id <= 0) {
++		return false;
++	}
++	for (int i = 4; i != 36; ++i) {
++		const auto c = output.pbData[i];
++		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
++			return false;
++		}
++	}
++	memcpy(LocalApiHash, output.pbData + 4, 32);
++	ApiId = id;
++	return true;
++}
++#endif
++
+ // Turn a CRT/STL assertion (or pure-virtual / invalid-parameter) into a real,
+ // crash-reported failure instead of a modal Abort/Retry/Ignore dialog that
+@@ -118,4 +167,12 @@ Launcher::Launcher(int argc, char *argv[])
+ 
+ void Launcher::initHook() {
++#ifdef AYU_LOCAL_API
++	if (!LoadLocalApi()) {
++		MessageBoxW(nullptr, L"Missing or invalid ayu-local-api.bin. "
++			L"Use the local setup tool under your Windows account.",
++			L"AyuGram", MB_OK | MB_ICONERROR);
++		ExitProcess(78);
++	}
++#endif
+ 	if (cTestAgent()) {
+ 		InstallTestAgentCrashHandling();
+diff --git a/Telegram/SourceFiles/window/main_window.cpp b/Telegram/SourceFiles/window/main_window.cpp
+index 999c2b7..7e0a5b7 100644
+--- a/Telegram/SourceFiles/window/main_window.cpp
++++ b/Telegram/SourceFiles/window/main_window.cpp
+@@ -897,5 +897,5 @@ void MainWindow::updateTitle() {
+ 	}
+ 
+-	const auto suffix = nativeTitleSuffix();
++	auto suffix = nativeTitleSuffix();
+ 	const auto settings = Core::App().settings().windowTitleContent();
+ 	const auto locked = Core::App().passcodeLocked();
+@@ -905,4 +905,13 @@ void MainWindow::updateTitle() {
+ 	const auto added = (counter > 0) ? u" (%1)"_q.arg(counter) : QString();
+ 	const auto session = locked ? nullptr : _controller->sessionController();
++	if (session) {
++		const auto list = Core::App().domain().orderedAccounts();
++		const auto i = ranges::find(list, &session->session().account(), [](const auto &entry) {
++			return entry.get();
++		});
++		if (i != list.end()) {
++			suffix += u" [Ayu:%1]"_q.arg(int(i - list.begin()) + 1);
++		}
++	}
+ 	const auto user = (session
+ 		&& !settings.hideAccountName
+diff --git a/Telegram/SourceFiles/window/window_main_menu.cpp b/Telegram/SourceFiles/window/window_main_menu.cpp
+index 642947a..259ecb0 100644
+--- a/Telegram/SourceFiles/window/window_main_menu.cpp
++++ b/Telegram/SourceFiles/window/window_main_menu.cpp
+@@ -95,4 +95,5 @@ namespace {
+ 
+ constexpr auto kPlayStatusLimit = 12;
++int LastAccountScrollTop = 0;
+ 
+ [[nodiscard]] bool CanCheckSpecialEvent() {
+@@ -485,5 +486,9 @@ MainMenu::MainMenu(
+ }
+ 
+-MainMenu::~MainMenu() = default;
++MainMenu::~MainMenu() {
++	if (_showFinished.current() && _accounts->toggled() && _scroll->scrollTopMax() > 0) {
++		LastAccountScrollTop = _scroll->scrollTop();
++	}
++}
+ 
+ void MainMenu::moveBadge() {
+@@ -680,4 +685,7 @@ void MainMenu::parentResized() {
+ 
+ void MainMenu::showFinished() {
++	if (_accounts->toggled() && LastAccountScrollTop > 0) {
++		_scroll->scrollToY(std::min(LastAccountScrollTop, _scroll->scrollTopMax()));
++	}
+ 	_showFinished = true;
+ 
+@@ -1032,5 +1040,12 @@ void MainMenu::drawName(Painter &p) {
+ 		_name.setText(
+ 			st::semiboldTextStyle,
+-			user->name(),
++			[&] {
++				const auto list = Core::App().domain().orderedAccounts();
++				const auto i = ranges::find(list, &_controller->session().account(), [](const auto &entry) {
++					return entry.get();
++				});
++				return (i == list.end()) ? user->name()
++					: u"#%1  "_q.arg(int(i - list.begin()) + 1) + user->name();
++			}(),
+ 			Ui::NameTextOptions());
+ 		moveBadge();
+diff --git a/Telegram/SourceFiles/window/window_session_controller.cpp b/Telegram/SourceFiles/window/window_session_controller.cpp
+index 6b6b7f8..8951cec 100644
 --- a/Telegram/SourceFiles/window/window_session_controller.cpp
 +++ b/Telegram/SourceFiles/window/window_session_controller.cpp
-@@ -101,7 +101,9 @@
- #include "ui/ui_utility.h"
+@@ -102,5 +102,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "mainwidget.h"
  #include "main/main_app_config.h"
 +#include "main/main_account.h"
@@ -53,9 +353,7 @@
 +#include "mtproto/mtproto_config.h"
  #include "main/main_session.h"
  #include "main/main_session_settings.h"
- #include "lang/lang_keys.h"
-@@ -1988,6 +1990,34 @@
- 		using C = Command;
+@@ -1989,4 +1991,32 @@ void SessionController::setupShortcuts() {
  
  		const auto app = &Core::App();
 +		request->check(C::AddLocalAccount) && request->handle([=] {
@@ -88,90 +386,41 @@
 +		});
  		const auto accountsCount = int(app->domain().accounts().size());
  		auto &&accounts = ranges::views::zip(
- 			kShowAccount,
---- a/Telegram/SourceFiles/window/main_window.cpp
-+++ b/Telegram/SourceFiles/window/main_window.cpp
-@@ -896,7 +896,7 @@
- 		return;
- 	}
+diff --git a/Telegram/build/prepare/prepare.py b/Telegram/build/prepare/prepare.py
+index c71d293..138227c 100644
+--- a/Telegram/build/prepare/prepare.py
++++ b/Telegram/build/prepare/prepare.py
+@@ -1564,5 +1564,5 @@ win:
+     SET CONFIGURATIONS=-debug
+ release:
+-    SET CONFIGURATIONS=-debug-and-release
++    SET CONFIGURATIONS=-release
+ win:
+     """ + removeDir('"%LIBS_DIR%\\Qt-' + qt + '"') + """
+@@ -1576,5 +1576,4 @@ win:
+     configure -prefix "%LIBS_DIR%\\Qt-%QT%" ^
+         %CONFIGURATIONS% ^
+-        -force-debug-info ^
+         -opensource ^
+         -confirm-license ^
+diff --git a/Telegram/cmake/telegram_options.cmake b/Telegram/cmake/telegram_options.cmake
+index 0a4b95d..f157eae 100644
+--- a/Telegram/cmake/telegram_options.cmake
++++ b/Telegram/cmake/telegram_options.cmake
+@@ -6,4 +6,5 @@
  
--	const auto suffix = nativeTitleSuffix();
-+	auto suffix = nativeTitleSuffix();
- 	const auto settings = Core::App().settings().windowTitleContent();
- 	const auto locked = Core::App().passcodeLocked();
- 	const auto counter = settings.hideTotalUnread
-@@ -904,6 +904,15 @@
- 		: Core::App().unreadBadge();
- 	const auto added = (counter > 0) ? u" (%1)"_q.arg(counter) : QString();
- 	const auto session = locked ? nullptr : _controller->sessionController();
-+	if (session) {
-+		const auto list = Core::App().domain().orderedAccounts();
-+		const auto i = ranges::find(list, &session->session().account(), [](const auto &entry) {
-+			return entry.get();
-+		});
-+		if (i != list.end()) {
-+			suffix += u" [Ayu:%1]"_q.arg(int(i - list.begin()) + 1);
-+		}
-+	}
- 	const auto user = (session
- 		&& !settings.hideAccountName
- 		&& Core::App().domain().accountsAuthedCount() > 1)
---- a/Telegram/SourceFiles/window/window_main_menu.cpp
-+++ b/Telegram/SourceFiles/window/window_main_menu.cpp
-@@ -94,6 +94,7 @@
- namespace {
+ option(TDESKTOP_API_TEST "Use test API credentials." OFF)
++option(AYU_LOCAL_API "Load API credentials locally on Windows" OFF)
+ set(TDESKTOP_API_ID "0" CACHE STRING "Provide 'api_id' for the Telegram API access.")
+ set(TDESKTOP_API_HASH "" CACHE STRING "Provide 'api_hash' for the Telegram API access.")
+@@ -14,5 +15,9 @@ if (TDESKTOP_API_TEST)
+ endif()
  
- constexpr auto kPlayStatusLimit = 12;
-+int LastAccountScrollTop = 0;
- 
- [[nodiscard]] bool CanCheckSpecialEvent() {
- 	static const auto result = [] {
-@@ -484,7 +485,11 @@
- 	setupSwipe();
- }
- 
--MainMenu::~MainMenu() = default;
-+MainMenu::~MainMenu() {
-+	if (_showFinished.current() && _accounts->toggled() && _scroll->scrollTopMax() > 0) {
-+		LastAccountScrollTop = _scroll->scrollTop();
-+	}
-+}
- 
- void MainMenu::moveBadge() {
- 	const auto badgeWidth = _badge->widget()
-@@ -679,6 +684,9 @@
- }
- 
- void MainMenu::showFinished() {
-+	if (_accounts->toggled() && LastAccountScrollTop > 0) {
-+		_scroll->scrollToY(std::min(LastAccountScrollTop, _scroll->scrollTopMax()));
-+	}
- 	_showFinished = true;
- 
- 	_controller->checkHighlightControl(
-@@ -1031,7 +1039,14 @@
- 		_nameVersion = user->nameVersion();
- 		_name.setText(
- 			st::semiboldTextStyle,
--			user->name(),
-+			[&] {
-+				const auto list = Core::App().domain().orderedAccounts();
-+				const auto i = ranges::find(list, &_controller->session().account(), [](const auto &entry) {
-+					return entry.get();
-+				});
-+				return (i == list.end()) ? user->name()
-+					: u"#%1  "_q.arg(int(i - list.begin()) + 1) + user->name();
-+			}(),
- 			Ui::NameTextOptions());
- 		moveBadge();
- 	}
---- a/Telegram/SourceFiles/core/launcher.cpp
-+++ b/Telegram/SourceFiles/core/launcher.cpp
-@@ -460,6 +460,7 @@
- 
- 	ComputeDebugMode();
- 	ComputeExternalUpdater();
-+	SetUpdaterDisabledAtStartup();
- 	ComputeInstallBetaVersions();
- 	ComputeInstallationTag();
- }
+-if (TDESKTOP_API_ID STREQUAL "0" OR TDESKTOP_API_HASH STREQUAL "")
++if (AYU_LOCAL_API AND WIN32)
++    if (TDESKTOP_API_TEST OR NOT TDESKTOP_API_ID STREQUAL "0" OR NOT TDESKTOP_API_HASH STREQUAL "")
++        message(FATAL_ERROR "Local mode cannot be combined with embedded credentials.")
++    endif()
++elseif (TDESKTOP_API_ID STREQUAL "0" OR TDESKTOP_API_HASH STREQUAL "")
+     message(FATAL_ERROR
+     " \n"
