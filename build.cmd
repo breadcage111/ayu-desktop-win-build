@@ -35,7 +35,10 @@ set "GIT_CONFIG_VALUE_0=false"
 set "GIT_CONFIG_KEY_1=core.longpaths"
 set "GIT_CONFIG_VALUE_1=true"
 git clone --branch v7.2.9 --single-branch --depth 1 https://github.com/AyuGram/AyuGramDesktop.git tdesktop || exit /b 4
-git -C tdesktop rev-parse HEAD | findstr /x d4b7546e77f93ac4c9bb53a3fcf7e9ffbbecf1b5 || exit /b 4
+set "SOURCE_REV="
+for /f "delims=" %%v in ('git -C tdesktop rev-parse HEAD') do set "SOURCE_REV=%%v"
+echo Source revision %SOURCE_REV%
+if /i not "%SOURCE_REV%"=="d4b7546e77f93ac4c9bb53a3fcf7e9ffbbecf1b5" exit /b 4
 git -C tdesktop apply --check "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
 git -C tdesktop apply "%ROOT%\AyuGram-7.2.9-300.patch" || exit /b 5
 git -C tdesktop submodule update --init --recursive --depth 1 --jobs 4 || exit /b 6
